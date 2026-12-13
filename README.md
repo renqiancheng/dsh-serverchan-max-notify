@@ -68,6 +68,22 @@ DeepSeek Harness（DSH）插件：把 **回合完成、模型报错、需要你�
 - 一个 Server酱 Max 账号与 SendKey（形如 `scx-<uid>-<24 位 base62>`，
   在 [Max 控制台](https://max.ft07.com/) 获取，手机装 SCMax App 接收）。
 
+## 快速开始
+
+三步就能用：
+
+1. **安装插件**（npm 或 GitHub 二选一，见下方「安装」）；
+2. **放好 SendKey**：在 [Server酱 Max 控制台](https://max.ft07.com/) 拿到
+   形如 `scx-<uid>-<24 位 base62>` 的 SendKey，写入
+   `~/.dsh/secrets/serverchan_sendkey` 并 `chmod 600`（其他配置方式见
+   「配置 SendKey」）；
+3. **重启 DSH**，随便跑一个短回合，手机 SCMax App 收到「回合完成」
+   通知即配置成功。
+
+之后 agent 报错（速率超限、API 密钥错误等）或停下来等你确认/选择/批准时，
+都会自动推送，不需要再做任何设置。默认配置适合大多数人；想关掉某类通知、
+调整去重窗口或标签时，再看「插件配置」。
+
 ## 安装
 
 从 npm 安装（推荐，桌面端插件管理器也可按包名 `dsh-serverchan-max-notify` 安装）：
@@ -209,6 +225,36 @@ dsh plugin --profile web remove dsh-serverchan-max-notify
 
 卸载只移除插件与配置层，不会删除你的 SendKey 文件；如需清理，
 手动删除 `~/.dsh/secrets/serverchan_sendkey`。
+
+## 常见问题
+
+**装了插件但收不到通知？**
+按顺序排查：① SendKey 是否为 Max 格式（`scx-` 开头，旧版 `sctp`/`SCT`
+key 不可用，插件会警告并保持未启用）；② key 文件路径与权限是否正确
+（默认 `~/.dsh/secrets/serverchan_sendkey`，建议 `chmod 600`）；
+③ 改完配置后是否重启了 DSH（插件只在启动时解析配置）；
+④ 手机 SCMax App 是否登录了同一个 Server酱 Max 账号、系统通知权限是否开启；
+⑤ DSH 日志里是否有推送失败记录（含 HTTP 状态与错误码，key 已脱敏）。
+
+**为什么同一种错误只收到一条？**
+同类错误在去重窗口（默认 600 秒）内只推送一次，避免重试风暴刷屏。
+想每条都收，把 `errorDedupeSeconds` 设为 `0`；想更安静就调大它。
+
+**子代理/内部任务会不会刷屏？**
+默认跳过子代理会话，只推送主会话。需要时把 `notifySubagents` 设为 `true`。
+
+**能在手机上直接回复确认吗？**
+不能。通知是单向提醒，确认/选择/填写仍需回到 DSH 界面完成；
+通知的作用是让你第一时间知道「它在等你」。
+
+**SendKey 会不会泄露到通知或日志里？**
+不会。SendKey、API key、`Bearer …` 等形态在通知正文与日志中都会被
+替换为 `<redacted>`；key 本身只通过 HTTPS 请求头发送给 Server酱 Max，
+不出现在 URL 里。详见「隐私与脱敏」。
+
+**从旧版 Server酱插件迁移要注意什么？**
+key 文件路径与旧插件相同，但文件内容必须换成 Max 的 `scx-` key；
+旧 key 会被识别并警告、插件保持未启用，不会误发到旧接口。
 
 ## 已知限制
 
