@@ -43,6 +43,14 @@ export interface Config {
   questionDedupeSeconds?: number;
   /** SCMax tags attached to every notification (default ["DSH"]). */
   tags?: string[];
+  /**
+   * Optional title prefix for telling apart machines that share one SendKey
+   * (default ""). E.g. "[工作站]" renders titles as "[工作站] DSH 完成：…".
+   * Whitespace is collapsed/trimmed and the value capped at 32 chars.
+   */
+  titlePrefix?: string;
+  /** Optional title suffix, same semantics as `titlePrefix` (default ""). */
+  titleSuffix?: string;
 }
 
 export declare const name: string;
@@ -54,6 +62,15 @@ export declare function loadSendkey(config?: Config): string;
 export declare function parseMaxSendkey(sendkey: string): { uid: string } | null;
 export declare function maxSendUrl(sendkey: string): string | null;
 export declare function redactSecrets(text: string, knownSecret?: string): string;
+
+/**
+ * Decorate a title with optional prefix/suffix (single-space joined, result
+ * fits the 100-char SCMax title limit). Empty affixes are a no-op.
+ */
+export declare function applyTitleAffixes(
+  title: string,
+  affixes?: { titlePrefix?: string; titleSuffix?: string },
+): string;
 
 export interface ClassifiedError {
   category: string;
@@ -88,6 +105,8 @@ export declare function sendMaxMessage(
     timeoutMs?: number;
     maxRetries?: number;
     retryOn429?: boolean;
+    titlePrefix?: string;
+    titleSuffix?: string;
     fetchImpl?: typeof fetch;
     sleepImpl?: (ms: number) => Promise<void>;
     nowImpl?: () => number;

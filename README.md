@@ -54,6 +54,9 @@ DeepSeek Harness（DSH）插件：把 **回合完成、模型报错、需要你�
   一律替换为 `<redacted>`。
 - 通知带对话标题、模型、项目目录、Git 分支、会话 ID 与最新回复摘录
   （可用 `includeContext` / `includeReplyExcerpt` 关闭）。
+- **多机标识**：多台电脑共用一个 SendKey 时，可给每台机器配不同的
+  `titlePrefix` / `titleSuffix`（如 `[家用机]`、`@办公室`），手机上看标题
+  就知道是哪台机器发的；不配则标题与默认完全一致。
 
 ## 前置条件
 
@@ -147,7 +150,14 @@ bundle 自带的 `cordis.patch.yml` 以全默认配置插入 id 为
     notifyToolErrors: true
     errorDedupeSeconds: 900
     tags: ['DSH', '工作站']
+    titlePrefix: '[工作站]'
 ```
+
+多台电脑共用一个 SendKey 时，在每台机器的 patch 层写不同的标题前缀/后缀，
+例如家用机配 `titlePrefix: '[家用机]'`、办公室笔记本配 `titleSuffix: '@办公室'`，
+收到的通知标题就会变成 `[家用机] DSH 完成：整理发布说明` 或
+`DSH 完成：整理发布说明 @办公室`。不配（默认值为空字符串）时标题保持原样，
+装上就能用。注意 patch 覆盖整行 `config`，要把需要的键写全。
 
 | 配置项 | 默认 | 说明 |
 | --- | --- | --- |
@@ -171,6 +181,7 @@ bundle 自带的 `cordis.patch.yml` 以全默认配置插入 id 为
 | `errorDedupeSeconds` | `600` | 同类错误去重窗口（秒），0 表示不去重 |
 | `questionDedupeSeconds` | `120` | 同一提问/批准去重窗口（秒） |
 | `tags` | `['DSH']` | SCMax 标签（自动附加「完成/错误/待确认」等分类标签） |
+| `titlePrefix` | `''`（空） | 标题前缀，如 `[工作站]`，用于多台电脑共用 SendKey 时区分机器；空则不加。同理 `titleSuffix` 为标题后缀。空格自动折叠/修剪，与正文一起拼到 100 字上限内、前后缀优先保留。改完重启 DSH 生效 |
 
 ## 通知长什么样
 

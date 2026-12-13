@@ -3,7 +3,9 @@
 #
 # Defaults: SendKey from SERVERCHAN_SENDKEY / config / key file, all five
 # turn-end reasons, model-error alerts, question/approval/plan-review
-# reminders on, subagent sessions skipped. Override any option by addressing
+# reminders on, subagent sessions skipped, titlePrefix/titleSuffix empty
+# (set them per machine, e.g. "[工作站]", to tell apart notifications from
+# several computers sharing one SendKey). Override any option by addressing
 # this row id from your profile or home patch layer
 # ($DSH_HOME/cordis.patch.yml); user layers outrank bundle layers and replace
 # the row's whole config, so restate every key you need.

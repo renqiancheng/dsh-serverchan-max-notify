@@ -3,6 +3,7 @@ import test from "node:test";
 
 import plugin, {
   apply,
+  applyTitleAffixes,
   classifyError,
   loadSendkey,
   maxSendUrl,
@@ -378,6 +379,53 @@ test("legacy SendKey disables the plugin with a warning and no listeners", () =>
   assert.ok(!JSON.stringify(ctx.logs).includes("sctp123t"));
 });
 
+test("applyTitleAffixes: empty affixes are a no-op (fresh install unchanged)", () => {
+  assert.equal(applyTitleAffixes("DSH 完成：测试任务"), "DSH 完成：测试任务");
+  assert.equal(applyTitleAffixes("DSH 完成：测试任务", {}), "DSH 完成：测试任务");
+  assert.equal(applyTitleAffixes("DSH 完成：测试任务", { titlePrefix: "   ", titleSuffix: "\n\t" }), "DSH 完成：测试任务");
+  assert.equal(applyTitleAffixes("标".repeat(150), {}).length, 100);
+});
+
+test("applyTitleAffixes: prefix, suffix, both, whitespace collapsing", () => {
+  assert.equal(applyTitleAffixes("DSH 完成：测试任务", { titlePrefix: "[工作站]" }), "[工作站] DSH 完成：测试任务");
+  assert.equal(applyTitleAffixes("DSH 完成：测试任务", { titleSuffix: "@工作站" }), "DSH 完成：测试任务 @工作站");
+  assert.equal(
+    applyTitleAffixes("DSH 完成：测试任务", { titlePrefix: "[家用机]", titleSuffix: "@Win" }),
+    "[家用机] DSH 完成：测试任务 @Win",
+  );
+  assert.equal(applyTitleAffixes("DSH 完成：x", { titlePrefix: "  我的\n电脑  " }), "我的 电脑 DSH 完成：x");
+});
+
+test("applyTitleAffixes: long titles truncate the core, never the affixes", () => {
+  const out = applyTitleAffixes("标".repeat(150), { titlePrefix: "[A]", titleSuffix: "[Z]" });
+  assert.ok(out.length <= 100);
+  assert.ok(out.startsWith("[A] "));
+  assert.ok(out.endsWith(" [Z]"));
+  const capped = applyTitleAffixes("DSH 完成：x", { titlePrefix: "字".repeat(50) });
+  assert.ok(capped.startsWith(`${"字".repeat(32)} `));
+});
+
+test("titlePrefix/titleSuffix decorate sent titles; secrets in affixes are redacted", async () => {
+  const { ctx, calls } = mount({ titlePrefix: "[办公室]", titleSuffix: "@Win" });
+  const session = fakeSession(baseEvents);
+  await ctx.emit("session/event", session, {
+    type: "turn/end",
+    time: Date.now(),
+    data: { turn: 1, reason: { kind: "completed" } },
+  });
+  await waitFor(() => calls.length === 1);
+  assert.equal(calls[0].body.title, "[办公室] DSH 完成：测试任务 @Win");
+
+  const secret = recordingFetch([jsonResponse(200, { message_id: "7" })]);
+  await sendMaxMessage(
+    FAKE_KEY,
+    { title: "DSH 完成：x" },
+    { fetchImpl: secret.fetchImpl, titlePrefix: FAKE_KEY },
+  );
+  assert.ok(!secret.calls[0].body.title.includes(FAKE_KEY), "affix must be redacted");
+  assert.match(secret.calls[0].body.title, /<redacted>/);
+});
+
 test("plugin exports the official name/Config/apply shape", () => {
   assert.equal(plugin.name, "serverchan-max-notify");
   assert.equal(typeof plugin.apply, "function");
@@ -386,4 +434,6 @@ test("plugin exports the official name/Config/apply shape", () => {
   assert.equal(resolved.notifyQuestions, true);
   assert.equal(resolved.notifyApprovals, true);
   assert.deepEqual(resolved.reasons, ["completed", "blocked", "error", "max-tokens", "aborted"]);
+  assert.equal(resolved.titlePrefix, "");
+  assert.equal(resolved.titleSuffix, "");
 });
