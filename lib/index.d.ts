@@ -58,7 +58,20 @@ export declare const inject: string[];
 export declare const Config: Schema<Config>;
 export declare function apply(ctx: Context, config?: Config): void;
 
-export declare function loadSendkey(config?: Config): string;
+/** Credential-store reference under which the settings page stores the SendKey. */
+export declare const SENDKEY_CREDENTIAL_REF: string;
+/** HTTP prefix of the settings-page routes shared by client.js and the host handler. */
+export declare const SETTINGS_ROUTE_SEGMENT: string;
+
+/** Build the settings-page HTTP handler (GET config / POST token|title|test). Token values are never returned. */
+export declare function createSettingsRouteHandler(deps: {
+  getTokenInfo: () => Promise<{ configured: boolean; source?: string; masked?: string; writable?: boolean }>;
+  setToken: (value: string | null) => Promise<void>;
+  getTitleAffixes: () => { titlePrefix: string; titleSuffix: string };
+  setTitleAffixes: (patch: { titlePrefix?: string; titleSuffix?: string }) => Promise<void>;
+  sendTest: () => Promise<{ ok: boolean; error?: string }>;
+  log?: (msg: string) => void;
+}): (req: any, res: any) => Promise<void>;
 export declare function parseMaxSendkey(sendkey: string): { uid: string } | null;
 export declare function maxSendUrl(sendkey: string): string | null;
 export declare function redactSecrets(text: string, knownSecret?: string): string;

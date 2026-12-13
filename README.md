@@ -57,6 +57,9 @@ DeepSeek Harness（DSH）插件：把 **回合完成、模型报错、需要你�
 - **多机标识**：多台电脑共用一个 SendKey 时，可给每台机器配不同的
   `titlePrefix` / `titleSuffix`（如 `[家用机]`、`@办公室`），手机上看标题
   就知道是哪台机器发的；不配则标题与默认完全一致。
+- **可视化设置页**：「设置 > Server酱通知」可直接填写 Token（存入 DSH
+  凭据存储、不写配置文件、保存后即时生效）与标题前缀/后缀，并可发送
+  测试通知验证连通性，不必改 YAML（详见「在设置页配置」）。
 
 ## 前置条件
 
@@ -114,17 +117,20 @@ dsh plugin --profile web add "$PWD/dsh-serverchan-max-notify"
 
 ## 配置 SendKey
 
-按以下顺序取第一个非空值：
+每次发送时按以下顺序取第一个非空值（设置页保存的 Token 优先轮换后即时
+生效，其余来源变更后重启 DSH 生效）：
 
 | # | 来源 | 示例 |
 | --- | --- | --- |
-| 1 | 环境变量 `SERVERCHAN_SENDKEY` | 在启动 DSH 的环境里 `export SERVERCHAN_SENDKEY='scx-…'` |
-| 2 | 插件配置 `sendkey` | 见下方配置示例（注意别把真实 key 提交进 Git） |
-| 3 | 环境变量 `SERVERCHAN_SENDKEY_FILE` | 指向 key 文件路径 |
-| 4 | 插件配置 `sendkeyFile` | 支持 `~/` 开头 |
-| 5 | 默认文件 `$DSH_HOME/secrets/serverchan_sendkey` | 默认 `~/.dsh/secrets/serverchan_sendkey` |
+| 1 | 设置页保存的 Token（DSH 凭据存储） | 「设置 > Server酱通知」页填写保存，见下节 |
+| 2 | 环境变量 `SERVERCHAN_SENDKEY` | 在启动 DSH 的环境里 `export SERVERCHAN_SENDKEY='scx-…'` |
+| 3 | 插件配置 `sendkey` | 见下方配置示例（注意别把真实 key 提交进 Git） |
+| 4 | 环境变量 `SERVERCHAN_SENDKEY_FILE` | 指向 key 文件路径 |
+| 5 | 插件配置 `sendkeyFile` | 支持 `~/` 开头 |
+| 6 | 默认文件 `$DSH_HOME/secrets/serverchan_sendkey` | 默认 `~/.dsh/secrets/serverchan_sendkey` |
 
-推荐用默认文件（与旧版 Server酱通知插件同一路径，迁移时替换文件内容即可）：
+推荐用设置页保存（或用默认文件，与旧版 Server酱通知插件同一路径，
+迁移时替换文件内容即可）：
 
 ```bash
 mkdir -p ~/.dsh/secrets
@@ -132,8 +138,25 @@ echo '你的Server酱Max SendKey' > ~/.dsh/secrets/serverchan_sendkey
 chmod 600 ~/.dsh/secrets/serverchan_sendkey
 ```
 
-插件行只在启动时解析，改完配置后**重启 DSH**。没有找到 key、或 key 不是
-Max 格式时，插件只打印一条警告并保持未启用，不会让 DSH 启动失败。
+没有找到 key、或 key 不是 Max 格式时，插件只打印一条警告并暂不发送
+（监听保持注册），之后在设置页补填/修正 Token 保存即可即时恢复，
+不会让 DSH 启动失败。
+
+## 在设置页配置（推荐）
+
+桌面端/Web 界面打开「设置」，在设置导航里点「Server酱通知」：
+
+- **Server酱 Token**：填入 `scx-<uid>-<24 位>` 后点「保存 Token」。
+  Token 存入 DSH 凭据存储，不写入任何配置文件，页面只显示「已配置 +
+  来源/掩码」永不回显明文；保存后即时生效、无需重启（含轮换旧 Token）。
+  「清除已存 Token」只清除凭据存储里的值；若环境变量或密钥文件里还有
+  SendKey，仍会按上表继续生效。无凭据服务的纯命令行环境下此页保存
+  会提示不可用，改用环境变量/密钥文件即可。
+- **标题前缀 / 标题后缀**：如填 `[家用机]`、`@办公室`，点「保存标题设置」。
+  经 DSH 设置服务写回插件配置（等价于下方 YAML 的 `titlePrefix` /
+  `titleSuffix`），保存时插件会自动重载一次配置，随后通知标题即带标识。
+- **发送测试通知**：用当前生效的 Token 真发一条测试通知，手机 SCMax
+  App 收到即说明 Token 与标题设置都通了。
 
 ## 插件配置
 
@@ -181,7 +204,7 @@ bundle 自带的 `cordis.patch.yml` 以全默认配置插入 id 为
 | `errorDedupeSeconds` | `600` | 同类错误去重窗口（秒），0 表示不去重 |
 | `questionDedupeSeconds` | `120` | 同一提问/批准去重窗口（秒） |
 | `tags` | `['DSH']` | SCMax 标签（自动附加「完成/错误/待确认」等分类标签） |
-| `titlePrefix` | `''`（空） | 标题前缀，如 `[工作站]`，用于多台电脑共用 SendKey 时区分机器；空则不加。同理 `titleSuffix` 为标题后缀。空格自动折叠/修剪，与正文一起拼到 100 字上限内、前后缀优先保留。改完重启 DSH 生效 |
+| `titlePrefix` | `''`（空） | 标题前缀，如 `[工作站]`，用于多台电脑共用 SendKey 时区分机器；空则不加。同理 `titleSuffix` 为标题后缀。空格自动折叠/修剪，与正文一起拼到 100 字上限内、前后缀优先保留。YAML 改完重启 DSH 生效；也可直接在「设置 > Server酱通知」页填写保存（自动重载配置） |
 
 ## 通知长什么样
 
@@ -293,7 +316,8 @@ npm run check # 语法检查 + 测试
 仓库结构：
 
 ```
-lib/index.js       插件入口：事件订阅、错误分类、消息组装、SCMax 发送
+lib/index.js       插件入口：事件订阅、错误分类、消息组装、SCMax 发送、设置页路由
+client.js          浏览器半侧设置页（设置 > Server酱通知：Token / 标题前缀 / 测试通知）
 lib/index.d.ts     类型声明
 cordis.patch.yml   bundle 插入行
 test/plugin.test.mjs  mock 测试

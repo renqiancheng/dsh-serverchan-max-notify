@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import { Readable } from "node:stream";
 import test from "node:test";
 
 import plugin, {
+  SENDKEY_CREDENTIAL_REF,
+  SETTINGS_ROUTE_SEGMENT,
   apply,
   applyTitleAffixes,
   classifyError,
@@ -365,18 +368,164 @@ test("subagent sessions are skipped by default", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("legacy SendKey disables the plugin with a warning and no listeners", () => {
+test("legacy SendKey warns, keeps listeners, and never sends", async () => {
   const ctx = fakeCtx();
+  const { calls, fetchImpl } = recordingFetch([jsonResponse(200, { message_id: "1" })]);
   const saved = process.env.SERVERCHAN_SENDKEY;
   try {
     delete process.env.SERVERCHAN_SENDKEY;
-    apply(ctx, { sendkey: "sctp123tABCDEFGHIJKLMNOP" });
+    apply(ctx, { sendkey: "sctp123tABCDEFGHIJKLMNOP", fetchImpl, sleepImpl: async () => {} });
   } finally {
     if (saved !== undefined) process.env.SERVERCHAN_SENDKEY = saved;
   }
-  assert.equal(ctx.listeners.size, 0);
+  assert.ok(ctx.listeners.has("session/event"), "listeners stay registered so a fixed key can take effect live");
   assert.ok(ctx.logs.some(([level, msg]) => level === "warn" && /Max 格式/.test(msg)));
   assert.ok(!JSON.stringify(ctx.logs).includes("sctp123t"));
+  await ctx.emit("session/event", fakeSession(baseEvents), {
+    type: "turn/end",
+    time: Date.now(),
+    data: { turn: 1, reason: { kind: "completed" } },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(calls.length, 0, "invalid-format key must never reach the network");
+});
+
+test("credential-store SendKey outranks config and works with no config key", async () => {
+  const creds = { resolve: async () => ({ value: FAKE_KEY, source: "stored" }) };
+  const other = "scx-99999-ABCDEFGHIJKLMNOPQRSTUVWX";
+
+  const a = mount({ sendkey: other, credentialsImpl: creds });
+  await a.ctx.emit("session/event", fakeSession(baseEvents), {
+    type: "turn/end",
+    time: Date.now(),
+    data: { turn: 1, reason: { kind: "completed" } },
+  });
+  await waitFor(() => a.calls.length === 1);
+  assert.equal(a.calls[0].init.headers.Authorization, `Bearer ${FAKE_KEY}`, "stored credential outranks inline config");
+
+  const b = mount({ sendkey: undefined, credentialsImpl: creds });
+  await b.ctx.emit("session/event", fakeSession(baseEvents), {
+    type: "turn/end",
+    time: Date.now(),
+    data: { turn: 1, reason: { kind: "completed" } },
+  });
+  await waitFor(() => b.calls.length === 1);
+  assert.equal(b.calls[0].init.headers.Authorization, `Bearer ${FAKE_KEY}`);
+});
+
+function mockReq(method, path, body) {
+  const req = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+  req.method = method;
+  req.url = path;
+  return req;
+}
+
+function mockRes() {
+  return {
+    status: null,
+    body: null,
+    destroyed: false,
+    writableEnded: false,
+    writeHead(status) {
+      this.status = status;
+    },
+    end(body) {
+      this.body = body;
+      this.writableEnded = true;
+    },
+  };
+}
+
+test("settings routes: token save/clear, title save, test send, never leak token value", async (t) => {
+  // Isolate from the developer machine's real env/key file: legacy-source
+  // detection in GET /config must deterministically start unconfigured.
+  const savedEnv = process.env.SERVERCHAN_SENDKEY;
+  const savedHome = process.env.DSH_HOME;
+  delete process.env.SERVERCHAN_SENDKEY;
+  process.env.DSH_HOME = "Z:\\__dsh_serverchan_test_no_home__";
+  t.after(() => {
+    if (savedEnv !== undefined) process.env.SERVERCHAN_SENDKEY = savedEnv;
+    if (savedHome !== undefined) process.env.DSH_HOME = savedHome;
+    else delete process.env.DSH_HOME;
+  });
+  const ctx = fakeCtx();
+  let stored = null;
+  const creds = {
+    resolve: async () => (stored ? { value: stored, source: "stored" } : undefined),
+    describe: async () => ({ configured: Boolean(stored), source: stored ? "stored" : undefined, writable: true }),
+    set: async (ref, value) => {
+      assert.equal(ref, SENDKEY_CREDENTIAL_REF);
+      stored = value;
+    },
+    unset: async () => {
+      stored = null;
+    },
+  };
+  const settingsUpdates = [];
+  let route = null;
+  const { calls, fetchImpl } = recordingFetch([jsonResponse(200, { message_id: "9" })]);
+  const fakeWebServer = {
+    register: (r) => {
+      route = r;
+    },
+  };
+  // Regression trap: direct ctx.webServer access without inject throws in
+  // real Cordis; the plugin must use ctx.get("webServer") instead.
+  Object.defineProperty(ctx, "webServer", {
+    get() {
+      throw new Error('cannot get property "webServer" without inject');
+    },
+  });
+  ctx.get = (key) =>
+    key === "credentials"
+      ? creds
+      : key === "settings"
+        ? { update: async (ns, patch) => settingsUpdates.push([ns, patch]) }
+        : key === "webServer"
+          ? fakeWebServer
+          : undefined;
+  ctx.effect = (fn) => fn();
+
+  apply(ctx, { fetchImpl, sleepImpl: async () => {} });
+  assert.ok(route, "settings route must be registered");
+  assert.equal(route.kind, "prefix");
+  assert.equal(route.path, SETTINGS_ROUTE_SEGMENT);
+  const call = async (method, path, body) => {
+    const res = mockRes();
+    await route.handler(mockReq(method, path, body), res);
+    return { status: res.status, json: res.body ? JSON.parse(res.body) : null, raw: res.body ?? "" };
+  };
+
+  const before = await call("GET", `${SETTINGS_ROUTE_SEGMENT}/config`);
+  assert.equal(before.status, 200);
+  assert.equal(before.json.token.configured, false);
+
+  const bad = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/token`, { value: "not-a-max-key" });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.json.error.code, "invalid-sendkey");
+  assert.equal(stored, null);
+
+  const savedToken = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/token`, { value: FAKE_KEY });
+  assert.equal(savedToken.status, 200);
+  assert.equal(savedToken.json.token.configured, true);
+  assert.equal(stored, FAKE_KEY);
+  assert.ok(!savedToken.raw.includes(FAKE_KEY), "token value must never be returned");
+
+  const title = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/title`, { titlePrefix: " [家用机] " });
+  assert.equal(title.status, 200);
+  assert.deepEqual(settingsUpdates, [["serverchan-max-notify", { titlePrefix: "[家用机]" }]]);
+  assert.equal(title.json.titlePrefix, "[家用机]");
+
+  const testRes = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/test`);
+  assert.equal(testRes.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].init.headers.Authorization, `Bearer ${FAKE_KEY}`);
+  assert.match(calls[0].body.title, /测试通知/);
+
+  const cleared = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/token`, { value: "" });
+  assert.equal(cleared.status, 200);
+  assert.equal(stored, null);
+  assert.equal(cleared.json.token.configured, false);
 });
 
 test("applyTitleAffixes: empty affixes are a no-op (fresh install unchanged)", () => {
@@ -436,4 +585,6 @@ test("plugin exports the official name/Config/apply shape", () => {
   assert.deepEqual(resolved.reasons, ["completed", "blocked", "error", "max-tokens", "aborted"]);
   assert.equal(resolved.titlePrefix, "");
   assert.equal(resolved.titleSuffix, "");
+  assert.equal(SENDKEY_CREDENTIAL_REF, "SERVERCHAN_SENDKEY");
+  assert.equal(SETTINGS_ROUTE_SEGMENT, "/serverchan-notify");
 });
