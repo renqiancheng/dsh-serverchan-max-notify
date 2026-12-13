@@ -3,6 +3,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![GitHub stars](https://img.shields.io/github/stars/renqiancheng/dsh-serverchan-max-notify?style=social)](https://github.com/renqiancheng/dsh-serverchan-max-notify/stargazers)
 [![DSH plugin](https://img.shields.io/badge/DSH-plugin-4c8dff)](https://github.com/topics/dsh-plugin)
+[![npm](https://img.shields.io/npm/v/dsh-serverchan-max-notify.svg)](https://www.npmjs.com/package/dsh-serverchan-max-notify)
 
 DeepSeek Harness（DSH）插件：把 **回合完成、模型报错、需要你确认** 三类时刻通过
 [Server酱 Max（SCMax）](https://doc.max.ft07.com/) 推送到手机。
@@ -69,11 +70,17 @@ DeepSeek Harness（DSH）插件：把 **回合完成、模型报错、需要你�
 
 ## 安装
 
+从 npm 安装（推荐，桌面端插件管理器也可按包名 `dsh-serverchan-max-notify` 安装）：
+
+```bash
+dsh plugin --profile web add dsh-serverchan-max-notify
+```
+
+也可以从 GitHub 直接安装：
+
 ```bash
 dsh plugin --profile web add github:renqiancheng/dsh-serverchan-max-notify
 ```
-
-npm 发布后也可以直接按包名安装：`dsh plugin --profile web add dsh-serverchan-max-notify`。
 
 仓库直接提交了构建好的 `lib/`，GitHub 安装不需要构建脚本，也不需要
 pnpm build 许可。`@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery`

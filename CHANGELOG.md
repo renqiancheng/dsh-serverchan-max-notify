@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+- 文档与发布流程完善：README 增加 npm 安装方式与版本徽章、英文简介、
+  卸载说明；新增 CI 与 npm trusted publishing 发布工作流。
+- 本版本通过 GitHub Actions 以 trusted publishing（OIDC）发布到 npm，
+  无功能变更。
+
 ## 0.1.0
 
 - 首个版本：DSH bundle 插件（`dsh.bundle` + `cordis.patch.yml`，
