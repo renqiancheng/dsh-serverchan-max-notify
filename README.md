@@ -289,6 +289,9 @@ test/plugin.test.mjs  mock 测试
 package.json       包元数据 + dsh.bundle 声明
 ```
 
+发版流程（打 tag 自动发布到 npm，含 trusted publishing 配置与注意事项）
+见 [RELEASING.md](RELEASING.md)。
+
 ## 致谢与参考
 
 - DSH 官方插件规范：[Package and install a plugin](https://deepseek-harness.github.io/deepseek-harness/en/develop/basic/publish)、
