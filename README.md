@@ -1,7 +1,19 @@
 # 🔔 dsh-serverchan-max-notify
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/renqiancheng/dsh-serverchan-max-notify?style=social)](https://github.com/renqiancheng/dsh-serverchan-max-notify/stargazers)
+[![DSH plugin](https://img.shields.io/badge/DSH-plugin-4c8dff)](https://github.com/topics/dsh-plugin)
+
 DeepSeek Harness（DSH）插件：把 **回合完成、模型报错、需要你确认** 三类时刻通过
 [Server酱 Max（SCMax）](https://doc.max.ft07.com/) 推送到手机。
+
+> **English summary:** A DeepSeek Harness (DSH) plugin that pushes ServerChan Max
+> notifications to your phone when a turn completes, when a model call fails
+> (classified: rate limits, API key/auth failures, quota, timeout, network,
+> provider 5xx, context overflow), and when the agent is waiting for your
+> confirmation, choice, input, plan review, or tool approval. Secrets are
+> redacted from every notification and log; duplicate errors are deduped.
+> Install: `dsh plugin --profile web add github:renqiancheng/dsh-serverchan-max-notify`
 
 它解决两个常见漏报场景：
 
@@ -60,6 +72,8 @@ DeepSeek Harness（DSH）插件：把 **回合完成、模型报错、需要你�
 ```bash
 dsh plugin --profile web add github:renqiancheng/dsh-serverchan-max-notify
 ```
+
+npm 发布后也可以直接按包名安装：`dsh plugin --profile web add dsh-serverchan-max-notify`。
 
 仓库直接提交了构建好的 `lib/`，GitHub 安装不需要构建脚本，也不需要
 pnpm build 许可。`@deepseek-ai/cordis` 与 `@deepseek-ai/schemastery`
@@ -179,6 +193,15 @@ bundle 自带的 `cordis.patch.yml` 以全默认配置插入 id 为
 - SendKey 与常见密钥形态（`sk-…`、`Bearer …`、`api_key=…` 等）在正文与
   日志中自动脱敏；批准通知里的工具参数摘要同样脱敏并截断。
 - 推送失败只记日志（含 HTTP 状态、错误码与 `X-Request-ID`），不打印 key 与正文。
+
+## 卸载
+
+```bash
+dsh plugin --profile web remove dsh-serverchan-max-notify
+```
+
+卸载只移除插件与配置层，不会删除你的 SendKey 文件；如需清理，
+手动删除 `~/.dsh/secrets/serverchan_sendkey`。
 
 ## 已知限制
 
