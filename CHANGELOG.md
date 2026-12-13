@@ -1,0 +1,18 @@
+# Changelog
+
+## 0.1.0
+
+- 首个版本：DSH bundle 插件（`dsh.bundle` + `cordis.patch.yml`，
+  入口导出 `name` / `Config` schema / `apply`）。
+- Server酱 Max 新版接口 `POST https://<uid>.max.ft07.com/v1/send`
+  （Bearer 鉴权、JSON、title/desp/short/tags 限长、错误码与
+  `X-Request-ID` 日志、瞬时失败重试、429 默认不重试）。
+- 回合结束通知（completed / blocked / error / max-tokens / aborted）。
+- 模型报错通知：`agent/request-error`、`llm/retry`、`turn/end` error
+  三路汇合，分类为速率超限 / 额度不足 / 鉴权 / 超时 / 网络 / 服务商 /
+  上下文超限等，附建议处理方式，去重窗口防刷屏。
+- 待确认通知：`ask_user_question` 提问、`exit_plan_mode` 计划评审、
+  `approval/asked` 权限批准、`user-questions/request` 直接提问，
+  跨通道按内容去重。
+- 全面脱敏（SendKey / API key / Bearer / 凭据赋值），推送
+  fire-and-forget，失败不影响 agent。

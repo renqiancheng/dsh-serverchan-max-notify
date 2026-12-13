@@ -1,0 +1,12 @@
+# dsh-serverchan-max-notify bundle patch — inserted when you run
+# `dsh plugin --profile <name> add github:renqiancheng/dsh-serverchan-max-notify`.
+#
+# Defaults: SendKey from SERVERCHAN_SENDKEY / config / key file, all five
+# turn-end reasons, model-error alerts, question/approval/plan-review
+# reminders on, subagent sessions skipped. Override any option by addressing
+# this row id from your profile or home patch layer
+# ($DSH_HOME/cordis.patch.yml); user layers outrank bundle layers and replace
+# the row's whole config, so restate every key you need.
+- insert:
+    - id: serverchan-max-notify
+      name: dsh-serverchan-max-notify

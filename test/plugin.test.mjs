@@ -1,0 +1,389 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import plugin, {
+  apply,
+  classifyError,
+  loadSendkey,
+  maxSendUrl,
+  parseMaxSendkey,
+  redactSecrets,
+  sendMaxMessage,
+} from "../lib/index.js";
+
+// Obviously fake test key: scx-<uid>-<24 base62 chars>. Never a real secret.
+const FAKE_KEY = "scx-12345-ABCDEFGHIJKLMNOPQRSTUVWX";
+
+function jsonResponse(status, body, headers = {}) {
+  const lower = Object.fromEntries(
+    Object.entries(headers).map(([k, v]) => [k.toLowerCase(), v]),
+  );
+  return {
+    status,
+    ok: status >= 200 && status < 300,
+    headers: { get: (name) => lower[String(name).toLowerCase()] ?? null },
+    json: async () => body,
+  };
+}
+
+function recordingFetch(responses) {
+  const calls = [];
+  const queue = [...responses];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, init, body: JSON.parse(init.body) });
+    return queue.length > 1 ? queue.shift() : queue[0];
+  };
+  return { calls, fetchImpl };
+}
+
+async function waitFor(predicate, timeoutMs = 3000) {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error("waitFor timed out");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+function fakeCtx() {
+  const listeners = new Map();
+  const logs = [];
+  return {
+    listeners,
+    logs,
+    logger: {
+      info: (msg) => logs.push(["info", msg]),
+      warn: (msg) => logs.push(["warn", msg]),
+    },
+    on(event, fn) {
+      if (!listeners.has(event)) listeners.set(event, []);
+      listeners.get(event).push(fn);
+    },
+    emit(event, ...args) {
+      return Promise.all((listeners.get(event) ?? []).map((fn) => fn(...args)));
+    },
+  };
+}
+
+function fakeSession(events = [], header = {}) {
+  return {
+    id: "session-test-1",
+    header: { cwd: "/tmp", delegationDepth: 0, ...header },
+    snapshotEvents: () => events,
+    requestHeader: () => ({ config: { provider: "openrouter", model: "free-model" } }),
+  };
+}
+
+const baseEvents = [
+  { type: "session/title", data: { title: "测试任务" } },
+  {
+    type: "assistant/message",
+    data: { message: { content: [{ type: "text", text: "已经完成，结果如下。" }] } },
+  },
+];
+
+function mount(config = {}) {
+  const ctx = fakeCtx();
+  const { calls, fetchImpl } = recordingFetch([
+    jsonResponse(200, { pushid: "401", message_id: "401" }, { "x-request-id": "req-1" }),
+  ]);
+  apply(ctx, { sendkey: FAKE_KEY, fetchImpl, sleepImpl: async () => {}, ...config });
+  return { ctx, calls };
+}
+
+test("parseMaxSendkey accepts Max keys and rejects legacy keys", () => {
+  assert.deepEqual(parseMaxSendkey(FAKE_KEY), { uid: "12345" });
+  assert.equal(maxSendUrl(FAKE_KEY), "https://12345.max.ft07.com/v1/send");
+  assert.equal(parseMaxSendkey("sctp123tABCDEFGHIJKLMNOP"), null);
+  assert.equal(parseMaxSendkey("SCTABCDEFGHIJKLMNOP"), null);
+  assert.equal(parseMaxSendkey("scx-12345-tooshort"), null);
+  assert.equal(maxSendUrl("not-a-key"), null);
+});
+
+test("loadSendkey prefers the environment variable", () => {
+  const saved = process.env.SERVERCHAN_SENDKEY;
+  try {
+    process.env.SERVERCHAN_SENDKEY = FAKE_KEY;
+    assert.equal(loadSendkey({ sendkey: "scx-99999-ABCDEFGHIJKLMNOPQRSTUVWX" }), FAKE_KEY);
+    delete process.env.SERVERCHAN_SENDKEY;
+    assert.equal(loadSendkey({ sendkey: FAKE_KEY }), FAKE_KEY);
+  } finally {
+    if (saved === undefined) delete process.env.SERVERCHAN_SENDKEY;
+    else process.env.SERVERCHAN_SENDKEY = saved;
+  }
+});
+
+test("classifyError covers rate limit, auth, quota, timeout, network, provider", () => {
+  assert.equal(classifyError({ status: 429, message: "Too Many Requests" }).category, "rate-limit");
+  assert.equal(classifyError({ code: "RATE_LIMITED", message: "slow down" }).category, "rate-limit");
+  assert.equal(classifyError({ status: 401, message: "Invalid API key" }).category, "auth");
+  assert.equal(classifyError({ status: 403, message: "Forbidden" }).category, "auth");
+  assert.equal(classifyError({ status: 402, message: "insufficient balance" }).category, "quota");
+  assert.equal(classifyError({ code: "TIMEOUT", message: "request timed out" }).category, "timeout");
+  assert.equal(classifyError({ message: "fetch failed: ECONNRESET" }).category, "network");
+  assert.equal(classifyError({ status: 503, message: "upstream unavailable" }).category, "provider");
+  assert.equal(
+    classifyError({ code: "CONTEXT_WINDOW_EXCEEDED", message: "too long" }).category,
+    "context-window",
+  );
+  const classified = classifyError({ status: 429, code: "rate_limited", providerRetryAfterMs: 30000 });
+  assert.match(classified.advice, /重试|切换模型/);
+  assert.equal(classified.providerRetryAfterMs, 30000);
+});
+
+test("redactSecrets strips keys and credential assignments", () => {
+  const text = `key=${FAKE_KEY} api_key: sk-1234567890abcdef Authorization: Bearer abcdefghijklmnop`;
+  const out = redactSecrets(text, FAKE_KEY);
+  assert.ok(!out.includes(FAKE_KEY));
+  assert.ok(!out.includes("sk-1234567890abcdef"));
+  assert.ok(!out.includes("abcdefghijklmnop"));
+  assert.match(out, /<redacted>/);
+});
+
+test("sendMaxMessage posts JSON with Bearer auth to the uid domain", async () => {
+  const { calls, fetchImpl } = recordingFetch([
+    jsonResponse(200, { pushid: "401", message_id: "401" }, { "x-request-id": "req-9" }),
+  ]);
+  const result = await sendMaxMessage(
+    FAKE_KEY,
+    { title: "标".repeat(150), desp: "正文 **Markdown**", short: "摘".repeat(300), tags: ["DSH", "DSH", "错误"] },
+    { fetchImpl, sleepImpl: async () => {} },
+  );
+  assert.equal(result.ok, true);
+  assert.equal(result.messageId, "401");
+  assert.equal(result.requestId, "req-9");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://12345.max.ft07.com/v1/send");
+  assert.equal(calls[0].init.method, "POST");
+  assert.equal(calls[0].init.headers.Authorization, `Bearer ${FAKE_KEY}`);
+  assert.ok(!calls[0].init.body.includes(FAKE_KEY));
+  assert.ok(calls[0].body.title.length <= 100);
+  assert.ok(calls[0].body.short.length <= 200);
+  assert.deepEqual(calls[0].body.tags, ["DSH", "错误"]);
+});
+
+test("sendMaxMessage truncates desp below the 32KB SCMax limit", async () => {
+  const { calls, fetchImpl } = recordingFetch([jsonResponse(200, { message_id: "1" })]);
+  await sendMaxMessage(FAKE_KEY, { title: "t", desp: "汉".repeat(30000) }, { fetchImpl });
+  assert.ok(Buffer.byteLength(calls[0].body.desp, "utf-8") <= 30000);
+});
+
+test("sendMaxMessage retries 5xx but never 401 or (by default) 429", async () => {
+  const flaky = recordingFetch([
+    jsonResponse(503, { code: "unavailable" }),
+    jsonResponse(200, { message_id: "2" }),
+  ]);
+  const retried = await sendMaxMessage(FAKE_KEY, { title: "t" }, { fetchImpl: flaky.fetchImpl, sleepImpl: async () => {} });
+  assert.equal(retried.ok, true);
+  assert.equal(flaky.calls.length, 2);
+
+  const auth = recordingFetch([jsonResponse(401, { code: "invalid_key" })]);
+  const authResult = await sendMaxMessage(FAKE_KEY, { title: "t" }, { fetchImpl: auth.fetchImpl, sleepImpl: async () => {} });
+  assert.equal(authResult.ok, false);
+  assert.equal(authResult.code, "invalid_key");
+  assert.equal(auth.calls.length, 1);
+
+  const limited = recordingFetch([
+    jsonResponse(429, { code: "rate_limited" }, { "retry-after": "5" }),
+  ]);
+  const limitedResult = await sendMaxMessage(FAKE_KEY, { title: "t" }, { fetchImpl: limited.fetchImpl, sleepImpl: async () => {} });
+  assert.equal(limitedResult.ok, false);
+  assert.equal(limited.calls.length, 1);
+});
+
+test("turn/end completed sends a completion notification", async () => {
+  const { ctx, calls } = mount();
+  const session = fakeSession(baseEvents);
+  await ctx.emit("session/event", session, {
+    type: "turn/end",
+    time: Date.now(),
+    data: { turn: 1, reason: { kind: "completed" } },
+  });
+  await waitFor(() => calls.length === 1);
+  assert.match(calls[0].body.title, /DSH 完成/);
+  assert.match(calls[0].body.desp, /测试任务/);
+  assert.match(calls[0].body.desp, /openrouter \/ free-model/);
+  assert.match(calls[0].body.desp, /已经完成/);
+  assert.ok(!calls[0].init.body.includes(FAKE_KEY));
+});
+
+test("turn/end error sends classified detail and dedupes repeats", async () => {
+  const { ctx, calls } = mount();
+  const session = fakeSession(baseEvents);
+  const event = {
+    type: "turn/end",
+    time: Date.now(),
+    data: {
+      turn: 2,
+      reason: {
+        kind: "error",
+        error: {
+          message: `OpenRouter rate limit exceeded for key ${FAKE_KEY}`,
+          code: "rate_limited",
+          status: 429,
+          providerRetryAfterMs: 60000,
+        },
+      },
+    },
+  };
+  await ctx.emit("session/event", session, event);
+  await waitFor(() => calls.length === 1);
+  assert.match(calls[0].body.title, /速率超限/);
+  assert.match(calls[0].body.desp, /HTTP 状态.*429/);
+  assert.match(calls[0].body.desp, /建议处理/);
+  assert.ok(!calls[0].body.desp.includes(FAKE_KEY));
+
+  await ctx.emit("session/event", session, event);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(calls.length, 1, "duplicate error inside the window must be suppressed");
+});
+
+test("agent/request-error observer notifies auth failures and delegates", async () => {
+  const { ctx, calls } = mount();
+  const session = fakeSession(baseEvents);
+  let delegated = false;
+  const result = await ctx.listeners.get("agent/request-error")[0](
+    {
+      agent: { session },
+      provider: "openrouter",
+      failure: { message: "Invalid API key provided", code: "invalid_api_key", status: 401 },
+    },
+    async () => {
+      delegated = true;
+      return undefined;
+    },
+  );
+  assert.equal(delegated, true);
+  assert.equal(result, undefined);
+  await waitFor(() => calls.length === 1);
+  assert.match(calls[0].body.title, /API 密钥/);
+  assert.match(calls[0].body.desp, /agent\/request-error/);
+});
+
+test("ask_user_question notifies once across tool/call and user-questions/request", async () => {
+  const { ctx, calls } = mount();
+  const session = fakeSession(baseEvents);
+  const questions = [
+    {
+      id: "mode",
+      header: "确认",
+      question: "要继续发布吗？",
+      options: [
+        { label: "继续", description: "立即发布" },
+        { label: "暂停" },
+      ],
+    },
+    { id: "note", question: "请填写发布说明" },
+  ];
+  await ctx.emit("session/event", session, {
+    type: "tool/call",
+    data: { turn: 1, step: 1, callId: "call-1", name: "ask_user_question", arguments: JSON.stringify({ questions }) },
+  });
+  await waitFor(() => calls.length === 1);
+  assert.match(calls[0].body.title, /待确认/);
+  assert.match(calls[0].body.desp, /要继续发布吗/);
+  assert.match(calls[0].body.desp, /继续 — 立即发布/);
+  assert.match(calls[0].body.desp, /需要你填写文字回答/);
+
+  let delegated = false;
+  await ctx.listeners.get("user-questions/request")[0](
+    { questions, agent: { session } },
+    async () => {
+      delegated = true;
+      return { answers: [] };
+    },
+  );
+  assert.equal(delegated, true);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(calls.length, 1, "the same question via the second seam must dedupe");
+});
+
+test("approval/asked notifies with tool context; policy never stays silent", async () => {
+  const { ctx, calls } = mount();
+  const events = [
+    ...baseEvents,
+    {
+      type: "tool/call",
+      data: {
+        turn: 1,
+        step: 1,
+        callId: "call-9",
+        name: "bash",
+        arguments: JSON.stringify({ command: "rm -rf build", api_key: "sk-1234567890abcdef" }),
+      },
+    },
+  ];
+  const session = fakeSession(events);
+  await ctx.emit("session/event", session, {
+    type: "approval/asked",
+    time: Date.now(),
+    data: { id: "appr-1", toolName: "bash", callId: "call-9", reason: "删除构建目录需要批准" },
+  });
+  await waitFor(() => calls.length === 1);
+  assert.match(calls[0].body.title, /待批准：bash/);
+  assert.match(calls[0].body.desp, /删除构建目录需要批准/);
+  assert.match(calls[0].body.desp, /rm -rf build/);
+  assert.ok(!calls[0].body.desp.includes("sk-1234567890abcdef"));
+
+  const neverSession = fakeSession([...events, { type: "approval/policy", data: { policy: "never" } }]);
+  await ctx.emit("session/event", neverSession, {
+    type: "approval/asked",
+    time: Date.now(),
+    data: { id: "appr-2", toolName: "bash", callId: "call-9", reason: "x" },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(calls.length, 1);
+});
+
+test("exit_plan_mode notifies as a plan review", async () => {
+  const { ctx, calls } = mount();
+  const session = fakeSession(baseEvents);
+  await ctx.emit("session/event", session, {
+    type: "tool/call",
+    data: {
+      turn: 1,
+      step: 1,
+      callId: "call-plan",
+      name: "exit_plan_mode",
+      arguments: JSON.stringify({ plan: "1. 写代码\n2. 跑测试\n3. 发布" }),
+    },
+  });
+  await waitFor(() => calls.length === 1);
+  assert.match(calls[0].body.desp, /计划评审/);
+  assert.match(calls[0].body.desp, /跑测试/);
+});
+
+test("subagent sessions are skipped by default", async () => {
+  const { ctx, calls } = mount();
+  const session = fakeSession(baseEvents, { delegationDepth: 1 });
+  await ctx.emit("session/event", session, {
+    type: "turn/end",
+    time: Date.now(),
+    data: { turn: 1, reason: { kind: "completed" } },
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(calls.length, 0);
+});
+
+test("legacy SendKey disables the plugin with a warning and no listeners", () => {
+  const ctx = fakeCtx();
+  const saved = process.env.SERVERCHAN_SENDKEY;
+  try {
+    delete process.env.SERVERCHAN_SENDKEY;
+    apply(ctx, { sendkey: "sctp123tABCDEFGHIJKLMNOP" });
+  } finally {
+    if (saved !== undefined) process.env.SERVERCHAN_SENDKEY = saved;
+  }
+  assert.equal(ctx.listeners.size, 0);
+  assert.ok(ctx.logs.some(([level, msg]) => level === "warn" && /Max 格式/.test(msg)));
+  assert.ok(!JSON.stringify(ctx.logs).includes("sctp123t"));
+});
+
+test("plugin exports the official name/Config/apply shape", () => {
+  assert.equal(plugin.name, "serverchan-max-notify");
+  assert.equal(typeof plugin.apply, "function");
+  assert.equal(typeof plugin.Config, "function");
+  const resolved = plugin.Config({});
+  assert.equal(resolved.notifyQuestions, true);
+  assert.equal(resolved.notifyApprovals, true);
+  assert.deepEqual(resolved.reasons, ["completed", "blocked", "error", "max-tokens", "aborted"]);
+});
