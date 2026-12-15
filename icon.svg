@@ -1,0 +1,13 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="scn-bell-body" x1="11" y1="8" x2="25" y2="26" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F7B955" />
+      <stop offset="1" stop-color="#E88B2E" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(18 18) scale(0.88) translate(-18 -18)">
+    <circle cx="18" cy="7.2" r="1.9" fill="#D97E22" />
+    <path d="M18 8.5C14 8.5 11.5 11.8 11.5 16.5V21.5C11.5 23 10.3 24.3 9 25.5H27C25.7 24.3 24.5 23 24.5 21.5V16.5C24.5 11.8 22 8.5 18 8.5Z" fill="url(#scn-bell-body)" />
+    <circle cx="18" cy="28.3" r="2.1" fill="#D97E22" />
+  </g>
+</svg>

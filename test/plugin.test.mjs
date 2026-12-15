@@ -470,7 +470,8 @@ test("settings routes: token save/clear, title save, test send, never leak token
     },
   };
   // Regression trap: direct ctx.webServer access without inject throws in
-  // real Cordis; the plugin must use ctx.get("webServer") instead.
+  // real Cordis. This legacy-shaped context has no ctx.inject, so the
+  // plugin falls back to a one-shot ctx.get("webServer") probe.
   Object.defineProperty(ctx, "webServer", {
     get() {
       throw new Error('cannot get property "webServer" without inject');
@@ -526,6 +527,45 @@ test("settings routes: token save/clear, title save, test send, never leak token
   assert.equal(cleared.status, 200);
   assert.equal(stored, null);
   assert.equal(cleared.json.token.configured, false);
+});
+
+test("settings routes: registration defers via ctx.inject until webServer arrives", () => {
+  // The DSH 0.3 failure mode: at apply() time the webServer fiber is not
+  // ACTIVE yet, so a one-shot ctx.get("webServer") returns undefined and
+  // the route never registers (settings page: 404 -> "宿主未连通").
+  // Registration must wait for ctx.inject(["webServer"], ...) instead.
+  const ctx = fakeCtx();
+  let injectedDeps = null;
+  let injectCallback = null;
+  ctx.inject = (deps, callback) => {
+    injectedDeps = deps;
+    injectCallback = callback;
+  };
+  Object.defineProperty(ctx, "webServer", {
+    get() {
+      throw new Error('cannot get property "webServer" without inject');
+    },
+  });
+  ctx.get = () => undefined; // webServer not available at apply time
+  apply(ctx, { sendkey: FAKE_KEY, fetchImpl: async () => { throw new Error("unused"); }, sleepImpl: async () => {} });
+  assert.deepEqual(injectedDeps, ["webServer"]);
+  assert.equal(typeof injectCallback, "function");
+
+  let route = null;
+  const webCtx = {
+    webServer: {
+      register: (r) => {
+        route = r;
+        return () => { route = null; };
+      },
+    },
+    effect: (fn) => fn(),
+  };
+  injectCallback(webCtx);
+  assert.ok(route, "route must register once webServer becomes available");
+  assert.equal(route.kind, "prefix");
+  assert.equal(route.path, SETTINGS_ROUTE_SEGMENT);
+  assert.ok(ctx.logs.some(([level, msg]) => level === "info" && /路由已注册/.test(msg)));
 });
 
 test("applyTitleAffixes: empty affixes are a no-op (fresh install unchanged)", () => {

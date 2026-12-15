@@ -26,24 +26,39 @@ window.__ModuleLoader__.load({
       return prefix + '/serverchan-notify';
     })();
 
-    /** 统一 JSON 请求；失败抛带中文文案的错。 */
+    /** 统一 JSON 请求；10 秒超时，失败抛带中文文案的错（含 HTTP 状态）。 */
     async function api(path, init) {
-      const res = await fetch(ROUTE + path, init);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10_000);
+      let res;
+      try {
+        res = await fetch(ROUTE + path, { credentials: 'same-origin', signal: controller.signal, ...(init ?? {}) });
+      } catch (error) {
+        if (error?.name === 'AbortError') throw new Error('请求超时（10 秒）：宿主长时间无响应');
+        throw error;
+      } finally {
+        clearTimeout(timer);
+      }
       const body = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(body?.error?.message ?? `请求失败（${res.status}）`);
+      if (!res.ok) {
+        const serverMessage = body?.error?.message;
+        throw new Error(serverMessage ? `${serverMessage}（HTTP ${res.status}）` : `请求失败（HTTP ${res.status}）`);
+      }
       return body;
     }
 
     /** 样式：主题令牌取 --dsw-alias-*，类名前缀 scn- 防与宿主冲突；组件卸载随 <style> 移除。 */
     const CSS_TEXT = `
-.scn-input{flex:1 1 240px;max-width:440px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 9px;font-size:13px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary)}
+.scn-input{flex:1 1 240px;min-width:0;max-width:440px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:6px 9px;font-size:13px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary)}
 .scn-input:focus{outline:none;border-color:var(--dsw-alias-brand-primary)}
-.scn-btn{border:1px solid transparent;background:var(--dsw-alias-brand-primary);color:#fff;border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer}
+.scn-btn{border:1px solid transparent;background:var(--dsw-alias-brand-primary);color:#fff;border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer;white-space:nowrap;flex-shrink:0}
 .scn-btn:disabled{opacity:.55;cursor:default}
-.scn-btn-ghost{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer}
+.scn-btn:focus-visible,.scn-btn-ghost:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.scn-btn-ghost{border:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-primary);border-radius:8px;padding:6px 14px;font-size:13px;cursor:pointer;white-space:nowrap;flex-shrink:0}
 .scn-btn-ghost:disabled{opacity:.55;cursor:default}
 .scn-btn-danger{color:var(--dsw-alias-state-error-primary);border-color:var(--dsw-alias-state-error-primary)}
-.scn-label{flex:0 0 122px;font-weight:600}
+.scn-label{flex:0 0 122px;font-weight:600;font-size:13px}
+.scn-status{font-size:13px;color:var(--dsw-alias-label-primary)}
 .scn-hint{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.6}
 .scn-ok{color:var(--dsw-alias-state-success-primary)}
 .scn-err{color:var(--dsw-alias-state-error-primary)}
@@ -51,7 +66,11 @@ window.__ModuleLoader__.load({
 
     /** 设置页：Token（SendKey）与标题前缀/后缀。 */
     function SettingsSection() {
-      const [loaded, setLoaded] = useState(false);
+      // Three distinct states: a failed load is NOT "unconfigured" — the
+      // current Token/title state is simply unknown until a load succeeds,
+      // and actions stay disabled so empty defaults can't wipe saved config.
+      const [loadState, setLoadState] = useState('loading'); // loading | ready | error
+      const [loadError, setLoadError] = useState('');
       const [tokenInfo, setTokenInfo] = useState({ configured: false });
       const [tokenValue, setTokenValue] = useState('');
       const [clearArmed, setClearArmed] = useState(false);
@@ -66,25 +85,56 @@ window.__ModuleLoader__.load({
         setMessageOk(ok);
       };
 
-      const reload = async () => {
+      const loadSettings = async () => {
         const cfg = await api('/config', { cache: 'no-store' });
         if (cfg && typeof cfg === 'object') {
           if (cfg.token && typeof cfg.token === 'object') setTokenInfo(cfg.token);
           if (typeof cfg.titlePrefix === 'string') setPrefix(cfg.titlePrefix);
           if (typeof cfg.titleSuffix === 'string') setSuffix(cfg.titleSuffix);
         }
-        setLoaded(true);
+      };
+
+      const errorDetail = (error) => (error instanceof Error && error.message ? error.message : String(error));
+
+      const settleLoad = () =>
+        loadSettings()
+          .then(() => {
+            setLoadState('ready');
+            setLoadError('');
+          })
+          .catch((error) => {
+            setLoadState('error');
+            setLoadError(errorDetail(error));
+          });
+
+      const retryLoad = () => {
+        setLoadState('loading');
+        setLoadError('');
+        void settleLoad();
       };
 
       useEffect(() => {
         let cancelled = false;
-        reload().catch(() => {
-          if (!cancelled) show('读取设置失败：宿主未连通（请确认插件已启用，必要时重启 DSH 后重试）', false);
-        });
+        // Guard both outcomes: a late success/failure after unmount must
+        // not set state on a dead component; the error itself lands in the
+        // persistent load-error banner (not the transient action message).
+        loadSettings()
+          .then(() => {
+            if (!cancelled) {
+              setLoadState('ready');
+              setLoadError('');
+            }
+          })
+          .catch((error) => {
+            if (!cancelled) {
+              setLoadState('error');
+              setLoadError(errorDetail(error));
+            }
+          });
         return () => {
           cancelled = true;
         };
-        // reload 每次渲染重建，只在挂载时拉一次
+        // loadSettings 每次渲染重建，只在挂载时拉一次
         // eslint-disable-next-line react-hooks/exhaustive-deps
       }, []);
 
@@ -157,21 +207,44 @@ window.__ModuleLoader__.load({
         );
 
       const rowStyle = { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 };
-      const tokenStatus = !loaded
-        ? '读取中…'
-        : tokenInfo.configured
-          ? `当前 Token：已配置（来源：${tokenInfo.source || '凭据存储'}${tokenInfo.masked ? `，${tokenInfo.masked}` : ''}）`
-          : '当前 Token：未配置';
+      // Token row never wraps: the input shrinks instead, so “清除已存 Token”
+      // always stays on the same line right after “保存 Token”.
+      const tokenRowStyle = { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'nowrap', marginBottom: 14 };
+      const ready = loadState === 'ready';
+      const tokenStatus =
+        loadState === 'loading'
+          ? '读取中…'
+          : loadState === 'error'
+            ? '当前 Token：读取失败（状态未知）'
+            : tokenInfo.configured
+              ? `当前 Token：已配置（来源：${tokenInfo.source || '凭据存储'}${tokenInfo.masked ? `，${tokenInfo.masked}` : ''}）`
+              : '当前 Token：未配置';
 
       return h(
         'div',
-        { style: { padding: '4px 2px', maxWidth: 640 } },
+        { style: { padding: '4px 2px', maxWidth: 640, fontSize: 13 } },
         h('style', null, CSS_TEXT),
+        loadState === 'error'
+          ? h(
+              'div',
+              {
+                role: 'alert',
+                className: 'scn-err',
+                style: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 14, fontSize: 13 },
+              },
+              `读取设置失败：${loadError}（请确认插件已在「设置 > 插件」中启用；刚安装/升级后可先点重试，必要时重启 DSH）`,
+              h(
+                'button',
+                { className: 'scn-btn-ghost', type: 'button', disabled: busy !== '', onClick: () => retryLoad() },
+                '重试读取',
+              ),
+            )
+          : null,
         h('div', { style: rowStyle },
           h('span', { className: 'scn-label' }, 'Server酱 Token'),
-          h('span', { role: 'status' }, tokenStatus),
+          h('span', { role: 'status', className: 'scn-status' }, tokenStatus),
         ),
-        h('div', { style: rowStyle },
+        h('div', { style: tokenRowStyle },
           h('label', { className: 'scn-label', htmlFor: 'scn-token' }, 'SendKey'),
           h('input', {
             id: 'scn-token',
@@ -179,13 +252,17 @@ window.__ModuleLoader__.load({
             type: 'password',
             autoComplete: 'off',
             spellCheck: false,
+            disabled: !ready,
             value: tokenValue,
-            placeholder: tokenInfo.configured
-              ? '留空不修改；填写新 Token 则替换'
-              : 'scx-<uid>-<24 位 base62>',
+            placeholder:
+              loadState === 'error'
+                ? '读取失败：未知是否已配置，请先重试读取'
+                : tokenInfo.configured
+                  ? '留空不修改；填写新 Token 则替换'
+                  : 'scx-<uid>-<24 位 base62>',
             onChange: (event) => setTokenValue(event.currentTarget.value),
           }),
-          h('button', { className: 'scn-btn', type: 'button', disabled: busy !== '', onClick: () => void saveToken() },
+          h('button', { className: 'scn-btn', type: 'button', disabled: busy !== '' || !ready, onClick: () => void saveToken() },
             busy === 'token' ? '保存中…' : '保存 Token'),
           tokenInfo.configured
             ? h(
@@ -193,7 +270,7 @@ window.__ModuleLoader__.load({
                 {
                   className: 'scn-btn-ghost' + (clearArmed ? ' scn-btn-danger' : ''),
                   type: 'button',
-                  disabled: busy !== '',
+                  disabled: busy !== '' || !ready,
                   onClick: () => {
                     if (!clearArmed) {
                       setClearArmed(true);
@@ -212,6 +289,7 @@ window.__ModuleLoader__.load({
             id: 'scn-prefix',
             className: 'scn-input',
             type: 'text',
+            disabled: !ready,
             value: prefix,
             maxLength: 64,
             placeholder: '如 [家用机]（留空不加）',
@@ -224,14 +302,15 @@ window.__ModuleLoader__.load({
             id: 'scn-suffix',
             className: 'scn-input',
             type: 'text',
+            disabled: !ready,
             value: suffix,
             maxLength: 64,
             placeholder: '如 @办公室（留空不加）',
             onChange: (event) => setSuffix(event.currentTarget.value),
           }),
-          h('button', { className: 'scn-btn', type: 'button', disabled: busy !== '', onClick: () => void saveTitle() },
+          h('button', { className: 'scn-btn', type: 'button', disabled: busy !== '' || !ready, onClick: () => void saveTitle() },
             busy === 'title' ? '保存中…' : '保存标题设置'),
-          h('button', { className: 'scn-btn-ghost', type: 'button', disabled: busy !== '', onClick: () => void sendTest() },
+          h('button', { className: 'scn-btn-ghost', type: 'button', disabled: busy !== '' || !ready, onClick: () => void sendTest() },
             busy === 'test' ? '发送中…' : '发送测试通知'),
         ),
         message !== ''

@@ -20,7 +20,7 @@
     }
   },
   "engines": {
-    "dsh": ">=0.1.1 <0.3.0",
+    "dsh": ">=0.1.1 <0.4.0",
     "node": ">=18"
   },
   "exports": {
@@ -29,12 +29,14 @@
       "types": "./lib/index.d.ts"
     },
     "./client": "./client.js",
+    "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
     "client.js",
+    "icon.svg",
     "cordis.patch.yml",
     "README.md",
     "LICENSE",
@@ -42,6 +44,7 @@
     "SECURITY.md"
   ],
   "homepage": "https://github.com/renqiancheng/dsh-serverchan-max-notify#readme",
+  "icon": "./icon.svg",
   "keywords": [
     "deepseek-harness",
     "dsh",
@@ -77,5 +80,5 @@
   "sideEffects": false,
   "type": "module",
   "types": "lib/index.d.ts",
-  "version": "0.1.4"
+  "version": "0.1.5"
 }
