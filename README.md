@@ -8,13 +8,23 @@
 DeepSeek Harness（DSH）插件：把 **回合完成、模型报错、需要你确认** 三类时刻通过
 [Server酱 Max（SCMax）](https://doc.max.ft07.com/) 推送到手机。
 
+![DSH 设置页的 Server酱通知设置](docs/images/settings-page.png)
+
+> 在 DSH「设置 > Server酱通知」里填写 SendKey 与标题前缀/后缀，并可发送测试通知。
+
+![手机 SCMax App 收到的 DSH 完成与待确认通知](docs/images/phone-notifications.png)
+
+> 手机 SCMax App 的消息列表：回合完成、待确认等通知一目了然。
+
 > **English summary:** A DeepSeek Harness (DSH) plugin that pushes ServerChan Max
 > notifications to your phone when a turn completes, when a model call fails
 > (classified: rate limits, API key/auth failures, quota, timeout, network,
 > provider 5xx, context overflow), and when the agent is waiting for your
 > confirmation, choice, input, plan review, or tool approval. Secrets are
 > redacted from every notification and log; duplicate errors are deduped.
-> Install: `dsh plugin --profile web add github:renqiancheng/dsh-serverchan-max-notify`
+> Install: the desktop plugin manager can also install it by package name
+> `dsh-serverchan-max-notify`
+> （桌面端插件管理器也可按包名 dsh-serverchan-max-notify 安装）。
 
 它解决两个常见漏报场景：
 
