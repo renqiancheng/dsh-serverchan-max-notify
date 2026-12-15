@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.6
+
+- 修复设置导航图标仍显示齿轮：除包图标 `icon.svg`（插件页用）外，
+  再经 `settings.section.icon` 插槽注册铃铛小图标（按分区 id 匹配、
+  `currentColor` 随导航状态着色），不再回退默认齿轮字形。
+- 设置页文案统一为官方名称 Key：「Server酱 Key」状态行、「Key」
+  输入标签、「保存 Key / 清除已存 Key」及相关提示与宿主报错；
+  内部标识（环境变量 `SERVERCHAN_SENDKEY`、配置 `sendkey`）不变，
+  已保存的 Key 与配置方式不受影响。
+
 ## 0.1.5
 
 - 修复 DSH 0.3 下设置页一直“读取中…/宿主未连通”：宿主路由改为经

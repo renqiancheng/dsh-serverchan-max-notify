@@ -156,7 +156,7 @@ window.__ModuleLoader__.load({
           'token',
           async () => {
             const value = tokenValue.trim();
-            if (!value) throw new Error('请先填写 Token；如需清除已保存的 Token，请点「清除已存 Token」');
+            if (!value) throw new Error('请先填写 Key；如需清除已保存的 Key，请点「清除已存 Key」');
             const res = await api('/token', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
@@ -166,7 +166,7 @@ window.__ModuleLoader__.load({
             setClearArmed(false);
             if (res && typeof res === 'object' && res.token) setTokenInfo(res.token);
           },
-          'Token 已保存，即时生效（无需重启）',
+          'Key 已保存，即时生效（无需重启）',
         );
 
       const clearToken = () =>
@@ -181,7 +181,7 @@ window.__ModuleLoader__.load({
             setClearArmed(false);
             if (res && typeof res === 'object' && res.token) setTokenInfo(res.token);
           },
-          '已清除设置页保存的 Token；若环境变量或密钥文件里还有 SendKey，通知仍会使用它',
+          '已清除设置页保存的 Key；若环境变量或密钥文件里还有 Key，通知仍会使用它',
         );
 
       const saveTitle = () =>
@@ -208,17 +208,17 @@ window.__ModuleLoader__.load({
 
       const rowStyle = { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 };
       // Token row never wraps: the input shrinks instead, so “清除已存 Token”
-      // always stays on the same line right after “保存 Token”.
+      // always stays on the same line right after “保存 Key”.
       const tokenRowStyle = { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'nowrap', marginBottom: 14 };
       const ready = loadState === 'ready';
       const tokenStatus =
         loadState === 'loading'
           ? '读取中…'
           : loadState === 'error'
-            ? '当前 Token：读取失败（状态未知）'
+            ? '当前 Key：读取失败（状态未知）'
             : tokenInfo.configured
-              ? `当前 Token：已配置（来源：${tokenInfo.source || '凭据存储'}${tokenInfo.masked ? `，${tokenInfo.masked}` : ''}）`
-              : '当前 Token：未配置';
+              ? `当前 Key：已配置（来源：${tokenInfo.source || '凭据存储'}${tokenInfo.masked ? `，${tokenInfo.masked}` : ''}）`
+              : '当前 Key：未配置';
 
       return h(
         'div',
@@ -241,11 +241,11 @@ window.__ModuleLoader__.load({
             )
           : null,
         h('div', { style: rowStyle },
-          h('span', { className: 'scn-label' }, 'Server酱 Token'),
+          h('span', { className: 'scn-label' }, 'Server酱 Key'),
           h('span', { role: 'status', className: 'scn-status' }, tokenStatus),
         ),
         h('div', { style: tokenRowStyle },
-          h('label', { className: 'scn-label', htmlFor: 'scn-token' }, 'SendKey'),
+          h('label', { className: 'scn-label', htmlFor: 'scn-token' }, 'Key'),
           h('input', {
             id: 'scn-token',
             className: 'scn-input',
@@ -258,12 +258,12 @@ window.__ModuleLoader__.load({
               loadState === 'error'
                 ? '读取失败：未知是否已配置，请先重试读取'
                 : tokenInfo.configured
-                  ? '留空不修改；填写新 Token 则替换'
+                  ? '留空不修改；填写新 Key 则替换'
                   : 'scx-<uid>-<24 位 base62>',
             onChange: (event) => setTokenValue(event.currentTarget.value),
           }),
           h('button', { className: 'scn-btn', type: 'button', disabled: busy !== '' || !ready, onClick: () => void saveToken() },
-            busy === 'token' ? '保存中…' : '保存 Token'),
+            busy === 'token' ? '保存中…' : '保存 Key'),
           tokenInfo.configured
             ? h(
                 'button',
@@ -279,7 +279,7 @@ window.__ModuleLoader__.load({
                     }
                   },
                 },
-                clearArmed ? '再次点击确认清除' : '清除已存 Token',
+                clearArmed ? '再次点击确认清除' : '清除已存 Key',
               )
             : null,
         ),
@@ -317,9 +317,35 @@ window.__ModuleLoader__.load({
           ? h('div', { role: 'status', className: messageOk ? 'scn-ok' : 'scn-err', style: { marginBottom: 12, fontSize: 13 } }, message)
           : null,
         h('p', { className: 'scn-hint', style: { margin: 0 } },
-          '说明：Token 存在 DSH 凭据存储中，不写入配置文件、不会出现在通知或日志里；保存后即时生效，无需重启。' +
+          '说明：Key 存在 DSH 凭据存储中，不写入配置文件、不会出现在通知或日志里；保存后即时生效，无需重启。' +
           '标题前缀/后缀经 DSH 设置服务写回插件配置（等价于 profile 配置文件里的 titlePrefix/titleSuffix），保存时插件会自动重载一次配置。' +
-          '也可以继续用环境变量 SERVERCHAN_SENDKEY 或密钥文件 ~/.dsh/secrets/serverchan_sendkey 配置，两者并存时以此处保存的 Token 优先。'),
+          '也可以继续用环境变量 SERVERCHAN_SENDKEY 或密钥文件 ~/.dsh/secrets/serverchan_sendkey 配置，两者并存时以此处保存的 Key 优先。'),
+      );
+    }
+
+    /**
+     * 设置导航小图标（铃铛）：经 settings.section.icon 插槽按 id 匹配渲染，
+     * 宿主按 size 传参、颜色随导航行状态（currentColor 与内置图标一致）。
+     * 不注册时外壳回退到领域无关的默认齿轮字形——这正是此前显示齿轮的原因。
+     */
+    function SectionIcon(props) {
+      const size = typeof props?.size === 'number' && props.size > 0 ? props.size : 16;
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 36 36',
+          fill: 'currentColor',
+          'aria-hidden': true,
+          focusable: false,
+          style: { display: 'block' },
+        },
+        h('circle', { cx: 18, cy: 7.2, r: 2.1 }),
+        h('path', {
+          d: 'M18 9.5C13.6 9.5 11 13 11 17.8V22C11 23.6 9.7 25 8.2 26.2H27.8C26.3 25 25 23.6 25 22V17.8C25 13 22.4 9.5 18 9.5Z',
+        }),
+        h('circle', { cx: 18, cy: 29.2, r: 2.4 }),
       );
     }
 
@@ -332,6 +358,16 @@ window.__ModuleLoader__.load({
             SettingsSection,
           );
         });
+        try {
+          ctx.slots.inject('settings.section.icon', function* () {
+            yield ctx.slots.register(
+              { name: 'settings.section.icon', id: 'serverchan-max-notify', order: 40, label: () => 'Server酱通知' },
+              SectionIcon,
+            );
+          });
+        } catch {
+          // Older hosts without this slot keep the section (default glyph).
+        }
       },
     };
   },
