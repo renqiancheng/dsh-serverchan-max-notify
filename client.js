@@ -184,17 +184,36 @@ window.__ModuleLoader__.load({
           '已清除设置页保存的 Key；若环境变量或密钥文件里还有 Key，通知仍会使用它',
         );
 
-      const saveTitle = () =>
+      const savePrefix = () =>
         run(
-          'title',
+          'prefix',
           async () => {
-            await api('/title', {
+            const res = await api('/title', {
               method: 'POST',
               headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ titlePrefix: prefix, titleSuffix: suffix }),
+              body: JSON.stringify({ titlePrefix: prefix }),
             });
+            if (res && typeof res === 'object' && typeof res.titlePrefix === 'string') {
+              setPrefix(res.titlePrefix);
+            }
           },
-          '标题设置已保存，插件配置自动重载后生效',
+          '标题前缀已保存，即时生效（无需重启）',
+        );
+
+      const saveSuffix = () =>
+        run(
+          'suffix',
+          async () => {
+            const res = await api('/title', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ titleSuffix: suffix }),
+            });
+            if (res && typeof res === 'object' && typeof res.titleSuffix === 'string') {
+              setSuffix(res.titleSuffix);
+            }
+          },
+          '标题后缀已保存，即时生效（无需重启）',
         );
 
       const sendTest = () =>
@@ -207,9 +226,9 @@ window.__ModuleLoader__.load({
         );
 
       const rowStyle = { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 14 };
-      // Token row never wraps: the input shrinks instead, so “清除已存 Token”
-      // always stays on the same line right after “保存 Key”.
-      const tokenRowStyle = { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'nowrap', marginBottom: 14 };
+      // Input + action rows stay on a single line so the save button always
+      // sits directly behind its input.
+      const inlineRowStyle = { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'nowrap', marginBottom: 14 };
       const ready = loadState === 'ready';
       const tokenStatus =
         loadState === 'loading'
@@ -244,7 +263,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'scn-label' }, 'Server酱 Key'),
           h('span', { role: 'status', className: 'scn-status' }, tokenStatus),
         ),
-        h('div', { style: tokenRowStyle },
+        h('div', { style: inlineRowStyle },
           h('label', { className: 'scn-label', htmlFor: 'scn-token' }, 'Key'),
           h('input', {
             id: 'scn-token',
@@ -283,7 +302,7 @@ window.__ModuleLoader__.load({
               )
             : null,
         ),
-        h('div', { style: rowStyle },
+        h('div', { style: inlineRowStyle },
           h('label', { className: 'scn-label', htmlFor: 'scn-prefix' }, '标题前缀'),
           h('input', {
             id: 'scn-prefix',
@@ -295,8 +314,10 @@ window.__ModuleLoader__.load({
             placeholder: '如 [家用机]（留空不加）',
             onChange: (event) => setPrefix(event.currentTarget.value),
           }),
+          h('button', { className: 'scn-btn', type: 'button', disabled: busy !== '' || !ready, onClick: () => void savePrefix() },
+            busy === 'prefix' ? '保存中…' : '保存前缀'),
         ),
-        h('div', { style: rowStyle },
+        h('div', { style: inlineRowStyle },
           h('label', { className: 'scn-label', htmlFor: 'scn-suffix' }, '标题后缀'),
           h('input', {
             id: 'scn-suffix',
@@ -308,8 +329,11 @@ window.__ModuleLoader__.load({
             placeholder: '如 @办公室（留空不加）',
             onChange: (event) => setSuffix(event.currentTarget.value),
           }),
-          h('button', { className: 'scn-btn', type: 'button', disabled: busy !== '' || !ready, onClick: () => void saveTitle() },
-            busy === 'title' ? '保存中…' : '保存标题设置'),
+          h('button', { className: 'scn-btn', type: 'button', disabled: busy !== '' || !ready, onClick: () => void saveSuffix() },
+            busy === 'suffix' ? '保存中…' : '保存后缀'),
+        ),
+        h('div', { style: rowStyle },
+          h('span', { className: 'scn-label' }, '测试通知'),
           h('button', { className: 'scn-btn-ghost', type: 'button', disabled: busy !== '' || !ready, onClick: () => void sendTest() },
             busy === 'test' ? '发送中…' : '发送测试通知'),
         ),
@@ -318,7 +342,7 @@ window.__ModuleLoader__.load({
           : null,
         h('p', { className: 'scn-hint', style: { margin: 0 } },
           '说明：Key 存在 DSH 凭据存储中，不写入配置文件、不会出现在通知或日志里；保存后即时生效，无需重启。' +
-          '标题前缀/后缀经 DSH 设置服务写回插件配置（等价于 profile 配置文件里的 titlePrefix/titleSuffix），保存时插件会自动重载一次配置。' +
+          '标题前缀/后缀经 DSH 设置服务写回插件配置（等价于 profile 配置文件里的 titlePrefix/titleSuffix），可分别独立保存，保存后即时生效，无需重启。' +
           '也可以继续用环境变量 SERVERCHAN_SENDKEY 或密钥文件 ~/.dsh/secrets/serverchan_sendkey 配置，两者并存时以此处保存的 Key 优先。'),
       );
     }

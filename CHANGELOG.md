@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.7
+
+- 修复设置页保存标题前缀/后缀报 `Plugin entry "serverchan-max-notify"
+  has no volatile fields（HTTP 500）`：`titlePrefix`/`titleSuffix` 改为
+  `.volatile()` 字段，`settings.update` 可持久化并热更新、保存后即时
+  生效无需重启（`settings` 不可用时回退 `configEditor` 同步本地镜像）。
+  同时服务端校验空 patch，避免误传空值覆盖已保存配置。
+- 设置页拆分为独立保存：「标题前缀」后加「保存前缀」按钮、
+  「标题后缀」后加「保存后缀」按钮，各自单行只提交自己字段、互不影响；
+  「发送测试通知」单独成行。
+
 ## 0.1.6
 
 - 修复设置导航图标仍显示齿轮：除包图标 `icon.svg`（插件页用）外，

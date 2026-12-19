@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import test from "node:test";
 
+import { createVolatile, isVolatile, updateVolatile, volatileEntries } from "@deepseek-ai/cosmokit";
+
 import plugin, {
   SENDKEY_CREDENTIAL_REF,
   SETTINGS_ROUTE_SEGMENT,
@@ -516,12 +518,26 @@ test("settings routes: token save/clear, title save, test send, never leak token
   assert.equal(title.status, 200);
   assert.deepEqual(settingsUpdates, [["serverchan-max-notify", { titlePrefix: "[家用机]" }]]);
   assert.equal(title.json.titlePrefix, "[家用机]");
+  assert.equal(title.json.titleSuffix, "");
+
+  const suffix = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/title`, { titleSuffix: " @办公室 " });
+  assert.equal(suffix.status, 200);
+  assert.deepEqual(settingsUpdates, [
+    ["serverchan-max-notify", { titlePrefix: "[家用机]" }],
+    ["serverchan-max-notify", { titleSuffix: "@办公室" }],
+  ]);
+  assert.equal(suffix.json.titlePrefix, "[家用机]");
+  assert.equal(suffix.json.titleSuffix, "@办公室");
+
+  const emptyTitle = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/title`, {});
+  assert.equal(emptyTitle.status, 400);
+  assert.equal(emptyTitle.json.error.code, "invalid-title-patch");
 
   const testRes = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/test`);
   assert.equal(testRes.status, 200);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].init.headers.Authorization, `Bearer ${FAKE_KEY}`);
-  assert.match(calls[0].body.title, /测试通知/);
+  assert.equal(calls[0].body.title, "[家用机] DSH 测试通知：设置页连通性测试 @办公室");
 
   const cleared = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/token`, { value: "" });
   assert.equal(cleared.status, 200);
@@ -615,6 +631,65 @@ test("titlePrefix/titleSuffix decorate sent titles; secrets in affixes are redac
   assert.match(secret.calls[0].body.title, /<redacted>/);
 });
 
+test("volatile titlePrefix/titleSuffix update live via settings.update without restart", async () => {
+  const resolved = plugin.Config({});
+  const ctx = fakeCtx();
+  let route = null;
+  const { calls, fetchImpl } = recordingFetch([
+    jsonResponse(200, { message_id: "1" }),
+    jsonResponse(200, { message_id: "2" }),
+  ]);
+  const fakeWebServer = { register: (r) => { route = r; } };
+  ctx.get = (key) =>
+    key === "webServer"
+      ? fakeWebServer
+      : key === "settings"
+        ? {
+            update: async (entryId, patch) => {
+              assert.equal(entryId, "serverchan-max-notify");
+              if ("titlePrefix" in patch) updateVolatile(resolved.titlePrefix, createVolatile(patch.titlePrefix));
+              if ("titleSuffix" in patch) updateVolatile(resolved.titleSuffix, createVolatile(patch.titleSuffix));
+            },
+          }
+        : undefined;
+  ctx.effect = (fn) => fn();
+
+  apply(ctx, { ...resolved, sendkey: FAKE_KEY, fetchImpl, sleepImpl: async () => {} });
+  const call = async (method, path, body) => {
+    const res = mockRes();
+    await route.handler(mockReq(method, path, body), res);
+    return { status: res.status, json: res.body ? JSON.parse(res.body) : null };
+  };
+
+  // Save prefix only: suffix remains empty and live notifications pick it up immediately.
+  const p = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/title`, { titlePrefix: "[家用机]" });
+  assert.equal(p.status, 200);
+  assert.equal(p.json.titlePrefix, "[家用机]");
+  assert.equal(p.json.titleSuffix, "");
+
+  const afterPrefix = await call("GET", `${SETTINGS_ROUTE_SEGMENT}/config`);
+  assert.equal(afterPrefix.json.titlePrefix, "[家用机]");
+  assert.equal(afterPrefix.json.titleSuffix, "");
+
+  // Save suffix only: prefix is preserved and notifications reflect both.
+  const s = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/title`, { titleSuffix: "@书房" });
+  assert.equal(s.status, 200);
+  assert.equal(s.json.titlePrefix, "[家用机]");
+  assert.equal(s.json.titleSuffix, "@书房");
+
+  await ctx.emit("session/event", fakeSession(baseEvents), {
+    type: "turn/end",
+    time: Date.now(),
+    data: { turn: 1, reason: { kind: "completed" } },
+  });
+  await waitFor(() => calls.length === 1);
+  assert.equal(calls[0].body.title, "[家用机] DSH 完成：测试任务 @书房");
+
+  const testRes = await call("POST", `${SETTINGS_ROUTE_SEGMENT}/test`);
+  assert.equal(testRes.status, 200);
+  assert.equal(calls[1].body.title, "[家用机] DSH 测试通知：设置页连通性测试 @书房");
+});
+
 test("plugin exports the official name/Config/apply shape", () => {
   assert.equal(plugin.name, "serverchan-max-notify");
   assert.equal(typeof plugin.apply, "function");
@@ -623,8 +698,14 @@ test("plugin exports the official name/Config/apply shape", () => {
   assert.equal(resolved.notifyQuestions, true);
   assert.equal(resolved.notifyApprovals, true);
   assert.deepEqual(resolved.reasons, ["completed", "blocked", "error", "max-tokens", "aborted"]);
-  assert.equal(resolved.titlePrefix, "");
-  assert.equal(resolved.titleSuffix, "");
+  assert.ok(isVolatile(resolved.titlePrefix), "titlePrefix must be a volatile schema field for settings.update");
+  assert.ok(isVolatile(resolved.titleSuffix), "titleSuffix must be a volatile schema field for settings.update");
+  assert.equal(resolved.titlePrefix.get(), "");
+  assert.equal(resolved.titleSuffix.get(), "");
+  assert.deepEqual(
+    volatileEntries(resolved).map((entry) => entry.path.join(".")),
+    ["titlePrefix", "titleSuffix"],
+  );
   assert.equal(SENDKEY_CREDENTIAL_REF, "SERVERCHAN_SENDKEY");
   assert.equal(SETTINGS_ROUTE_SEGMENT, "/serverchan-notify");
 });
